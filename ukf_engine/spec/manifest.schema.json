@@ -356,6 +356,13 @@
       "additionalProperties": true,
       "title": "Extensions",
       "type": "object"
+    },
+    "required_features": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Required Features",
+      "type": "array"
     }
   },
   "required": [

@@ -54,7 +54,7 @@ Required 0.3 fields:
 | file_inventory | array | Payload path, uncompressed archive-entry byte size, and SHA-256. |
 | integrity | object | Checksum algorithm, checksum-list path and inventory count. |
 
-Additional 0.3 manifest fields include package_name, document_count, page_count, chunk_count, storage, extraction, ocr, embeddings, vector_index, and extensions. Optional indexes may be absent when the manifest does not declare them. Embedding dimensions and revisions are data, never constants in the format.
+Additional 0.3 manifest fields include package_name, document_count, page_count, chunk_count, storage, extraction, ocr, embeddings, vector_index, extensions, and optional `required_features`. Optional indexes may be absent when the manifest does not declare them. Embedding dimensions and revisions are data, never constants in the format. Readers must reject an unknown value in `required_features`; unknown optional fields should be ignored.
 
 ## 4. Records
 

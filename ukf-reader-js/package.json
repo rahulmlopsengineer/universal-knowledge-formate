@@ -1,0 +1,17 @@
+{
+  "name": "@ukf/reader",
+  "version": "0.1.0",
+  "description": "Independent browser and Node.js reader for UKF packages",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./node": { "types": "./dist/node.d.ts", "import": "./dist/node.js" }
+  },
+  "files": ["dist", "README.md", "examples"],
+  "scripts": { "build": "tsc -p tsconfig.json", "test": "vitest run" },
+  "dependencies": { "fflate": "^0.8.2" },
+  "devDependencies": { "@types/node": "^22.0.0", "typescript": "^5.7.2", "vitest": "^2.1.8" }
+}

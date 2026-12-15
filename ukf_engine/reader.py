@@ -111,6 +111,19 @@ class UKFReader:
                     heading_path=chunk.heading_path or chunk.headings, vector_rank=rank, vector_score=score))
         return output
 
+    def get_package_info(self) -> dict:
+        """Return a small stable summary suitable for integrations."""
+        return {
+            "package_id": self.manifest.package_id,
+            "specification_version": self.manifest.specification_version,
+            "title": self.manifest.title,
+            "document_count": len(self.documents),
+            "page_count": len(self.pages),
+            "chunk_count": len(self.chunks),
+            "package_size": self.path.stat().st_size,
+            "valid": self.validation.valid,
+        }
+
     @staticmethod
     def _near_duplicate(left: SearchHit, right: SearchHit) -> bool:
         if left.document_id != right.document_id:

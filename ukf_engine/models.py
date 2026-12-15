@@ -122,6 +122,7 @@ class Manifest(StrictModel):
     extraction: dict = Field(default_factory=dict)
     ocr: dict = Field(default_factory=dict)
     extensions: dict = Field(default_factory=dict)
+    required_features: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def supported_specification_version(self):

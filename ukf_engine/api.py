@@ -5,13 +5,17 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import uuid
+from collections import defaultdict, deque
 from pathlib import Path
+from typing import Literal
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
 
 from . import __version__
 from .chunking import PageText
@@ -33,6 +37,59 @@ origins = [item.strip() for item in os.environ.get("UKF_ALLOWED_ORIGINS", "http:
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False,
                    allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"])
 _jobs: dict[str, dict] = {}
+_v1_requests: dict[str, deque[float]] = defaultdict(deque)
+_v1_rate_lock = __import__("threading").Lock()
+
+
+class V1SearchRequest(BaseModel):
+    package_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    query: str = Field(min_length=1, max_length=4096)
+    mode: Literal["keyword", "semantic", "hybrid"] = "keyword"
+    top_k: int = Field(default=10, ge=1, le=100)
+    document_id: str | None = None
+    section_id: str | None = None
+    phrase: bool = False
+    query_vector: list[float] | None = Field(default=None, max_length=4096)
+
+
+class V1Error(BaseModel):
+    code: str
+    message: str
+
+
+class V1PageResponse(BaseModel):
+    items: list[dict]
+    offset: int
+    limit: int
+    total: int
+
+
+class V1SearchResponse(BaseModel):
+    query: str
+    mode: str
+    results: list[dict]
+    retrieval_config: dict = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
+
+
+@app.middleware("http")
+async def v1_request_limits(request, call_next):
+    if request.url.path.startswith("/api/v1/"):
+        declared = request.headers.get("content-length")
+        if declared and declared.isdigit() and int(declared) > 100 * 1024 * 1024:
+            return JSONResponse(status_code=413, content={"detail": {
+                "code": "request_too_large", "message": "Versioned API requests are limited to 100 MiB."}})
+        client_id = request.client.host if request.client else "unknown"
+        now = time.monotonic()
+        with _v1_rate_lock:
+            bucket = _v1_requests[client_id]
+            while bucket and now - bucket[0] > 60:
+                bucket.popleft()
+            if len(bucket) >= 120:
+                return JSONResponse(status_code=429, content={"detail": {
+                    "code": "rate_limited", "message": "Local developer API limit is 120 requests per minute."}})
+            bucket.append(now)
+    return await call_next(request)
 
 
 def _package_path(package_id: str) -> Path:
@@ -320,3 +377,125 @@ def package_delete(package_id: str):
     path = _package_path(package_id)
     path.unlink()
     return {"deleted": True, "package_id": package_id}
+
+
+# Versioned local developer API. It reads only package IDs from DATA_DIR and
+# stays behind the same loopback-only listener as the UI API.
+@app.get("/api/v1/packages/{package_id}")
+def v1_package_info(package_id: str):
+    try:
+        reader = UKFReader(_package_path(package_id))
+        return reader.get_package_info()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(422, {"code": "invalid_package", "message": str(exc)}) from exc
+
+
+@app.post("/api/v1/packages/validate")
+async def v1_validate_upload(package: UploadFile = File(...)):
+    if not package.filename or not package.filename.lower().endswith(".ukf"):
+        raise HTTPException(422, {"code": "invalid_file_type", "message": "Upload a .ukf archive."})
+    data = await package.read(100 * 1024 * 1024 + 1)
+    await package.close()
+    if len(data) > 100 * 1024 * 1024:
+        raise HTTPException(413, {"code": "request_too_large", "message": "Package uploads are limited to 100 MiB."})
+    try:
+        with tempfile.TemporaryDirectory(prefix="ukf-v1-validate-") as directory:
+            path = Path(directory) / "upload.ukf"
+            path.write_bytes(data)
+            return validate_package(path).model_dump(mode="json")
+    except Exception as exc:
+        raise HTTPException(422, {"code": "invalid_package", "message": str(exc)}) from exc
+
+
+@app.get("/api/v1/packages/{package_id}/manifest")
+def v1_manifest(package_id: str):
+    return UKFReader(_package_path(package_id)).manifest.model_dump(mode="json")
+
+
+@app.get("/api/v1/packages/{package_id}/documents", response_model=V1PageResponse)
+def v1_documents(package_id: str, offset: int = 0, limit: int = 100):
+    reader = UKFReader(_package_path(package_id))
+    limit = max(1, min(limit, 500))
+    rows = reader.documents[max(0, offset):max(0, offset) + limit]
+    return {"items": [row.model_dump(mode="json") for row in rows],
+            "offset": max(0, offset), "limit": limit, "total": len(reader.documents)}
+
+
+@app.get("/api/v1/packages/{package_id}/documents/{document_id}")
+def v1_document(package_id: str, document_id: str):
+    reader = UKFReader(_package_path(package_id))
+    document = next((item for item in reader.documents if item.document_id == document_id), None)
+    if document is None:
+        raise HTTPException(404, {"code": "document_not_found", "message": "Document not found."})
+    return {"document": document.model_dump(mode="json"),
+            "source_reference": next((row for row in reader.manifest.source_documents
+                                      if row.document_id == document_id), None)}
+
+
+@app.get("/api/v1/packages/{package_id}/chunks", response_model=V1PageResponse)
+def v1_chunks(package_id: str, offset: int = 0, limit: int = 100,
+              document_id: str | None = None, section_id: str | None = None):
+    reader = UKFReader(_package_path(package_id))
+    rows = [item for item in reader.chunks
+            if (not document_id or item.document_id == document_id)
+            and (not section_id or item.parent_section_id == section_id)]
+    offset = max(0, offset)
+    limit = max(1, min(limit, 500))
+    return {"items": [row.model_dump(mode="json") for row in rows[offset:offset + limit]],
+            "offset": offset, "limit": limit, "total": len(rows)}
+
+
+def _v1_search(request: V1SearchRequest, mode: str):
+    reader = UKFReader(_package_path(request.package_id))
+    try:
+        if mode == "keyword":
+            hits = reader.search(request.query, request.top_k, request.document_id,
+                                 request.phrase, request.section_id)
+            actual_mode = "keyword"
+        elif mode == "semantic":
+            if request.query_vector is None:
+                raise HTTPException(422, {"code": "query_vector_required",
+                                          "message": "Provide query_vector for semantic search; the API does not download models."})
+            hits = [hit for hit in reader.semantic_search(request.query_vector, request.top_k)
+                    if (not request.document_id or hit.document_id == request.document_id)
+                    and (not request.section_id or hit.section_id == request.section_id)]
+            actual_mode = "semantic"
+        else:
+            hits = reader.hybrid_search(request.query, request.query_vector, request.top_k,
+                                        request.document_id, request.section_id, request.phrase)
+            actual_mode = "hybrid" if hits and hits[0].retrieval_config.get("vector_used") else "lexical_fallback"
+        return {"query": request.query, "mode": actual_mode,
+                "results": [hit.model_dump(mode="json") for hit in hits],
+                "retrieval_config": hits[0].retrieval_config if mode == "hybrid" and hits else {},
+                "warnings": (["No compatible vector index/query vector; returned lexical results."]
+                             if mode == "hybrid" and (not hits or not hits[0].retrieval_config.get("vector_used")) else [])}
+    except HTTPException:
+        raise
+    except RuntimeError as exc:
+        if mode == "semantic":
+            raise HTTPException(409, {"code": "semantic_index_unavailable", "message": str(exc)}) from exc
+        raise HTTPException(422, {"code": "search_failed", "message": str(exc)}) from exc
+    except Exception as exc:
+        raise HTTPException(422, {"code": "search_failed", "message": str(exc)}) from exc
+
+
+@app.post("/api/v1/search", response_model=V1SearchResponse)
+def v1_search(request: V1SearchRequest):
+    return _v1_search(request, request.mode)
+
+
+@app.post("/api/v1/search/keyword", response_model=V1SearchResponse)
+def v1_search_keyword(request: V1SearchRequest):
+    return _v1_search(request, "keyword")
+
+
+@app.post("/api/v1/search/semantic", response_model=V1SearchResponse)
+def v1_search_semantic(request: V1SearchRequest):
+    return _v1_search(request, "semantic")
+
+
+@app.post("/api/v1/search/hybrid", response_model=V1SearchResponse)
+def v1_search_hybrid(request: V1SearchRequest):
+    return _v1_search(request, "hybrid")

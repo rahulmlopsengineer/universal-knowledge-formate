@@ -66,6 +66,22 @@ The service API starts at `http://127.0.0.1:8765`; interactive API docs are avai
 
 Architecture details and package invariants are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
+## Independent developer SDKs
+
+The repository includes a standalone, standard-library Python reader in `ukf-reader` and a browser/Node TypeScript reader in `ukf-reader-js`. Both are source packages, not yet published to PyPI/npm. Python supports FTS5 keyword search and accepts caller-provided vectors for semantic/hybrid retrieval. TypeScript provides a portable term-match fallback; browser environments do not execute the package's SQLite FTS5 index. Shared 0.2/0.3 interoperability fixtures are in `conformance/fixtures`.
+
+The same local FastAPI service exposes read-only versioned package and retrieval routes under `/api/v1`; OpenAPI is at `/api/docs`. Optional MCP integration is installed with `pip install "./ukf-reader[mcp]"` and requires an explicit `UKF_MCP_ALLOWED_DIRS` allowlist. REST and MCP are optional; neither is a deployed cloud service. See `docs/INTEROPERABILITY.md`, `docs/API_V1.md`, `docs/MCP.md`, and `docs/RELEASES.md` before integrating.
+
+Run the SDK checks with:
+
+```powershell
+python -m pytest ukf-reader/tests ukf_engine/tests
+cd ukf-reader-js
+npm ci
+npm run build
+npm test
+```
+
 ## Checks
 
 ```powershell

@@ -311,3 +311,38 @@ def test_local_api_rejects_corrupt_pdf(monkeypatch, tmp_path):
     response = client.post("/api/jobs", files=[("files", ("broken.pdf", b"not pdf data", "application/pdf"))])
     assert response.status_code == 422
     assert not list(tmp_path.glob("*.ukf"))
+
+
+def test_versioned_developer_api_reads_and_validates_package(monkeypatch, tmp_path):
+    from ukf_engine import api
+    fixture = __import__("pathlib").Path(__file__).parents[2] / "conformance" / "fixtures" / "ukf-0.3-standard.ukf"
+    with zipfile.ZipFile(fixture) as archive:
+        package_id = json.loads(archive.read("manifest.json"))["package_id"]
+    monkeypatch.setattr(api, "DATA_DIR", tmp_path)
+    (tmp_path / f"{package_id}.ukf").write_bytes(fixture.read_bytes())
+    client = TestClient(api.app)
+    assert client.get(f"/api/v1/packages/{package_id}").json()["valid"] is True
+    assert client.get(f"/api/v1/packages/{package_id}/manifest").json()["specification_version"] == "0.3.0"
+    documents = client.get(f"/api/v1/packages/{package_id}/documents", params={"limit": 1}).json()
+    assert documents["total"] == 1 and documents["items"][0]["document_id"]
+    chunks = client.get(f"/api/v1/packages/{package_id}/chunks", params={"limit": 1}).json()
+    assert chunks["total"] == 1 and chunks["items"][0]["source_pages"] == [1]
+    search = client.post("/api/v1/search/keyword", json={"package_id": package_id,
+                               "query": "machine learning", "mode": "keyword", "top_k": 3})
+    assert search.status_code == 200 and search.json()["results"]
+    validation = client.post("/api/v1/packages/validate", files={
+        "package": ("fixture.ukf", fixture.read_bytes(), "application/zip")})
+    assert validation.status_code == 200 and validation.json()["valid"] is True
+
+
+def test_versioned_api_rate_limit(monkeypatch):
+    from ukf_engine import api
+    client_id = "test-rate-limit-client"
+    api._v1_requests.pop(client_id, None)
+    client = TestClient(api.app, client=(client_id, 12345))
+    last = None
+    for _ in range(121):
+        last = client.get("/api/v1/packages/not-a-package")
+    assert last is not None and last.status_code == 429
+    assert last.json()["detail"]["code"] == "rate_limited"
+    api._v1_requests.pop(client_id, None)
