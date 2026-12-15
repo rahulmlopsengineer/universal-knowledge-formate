@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./theme.css";
 import { Footer, Navbar } from "@/components/layout";
 import { PageViewAnalytics } from "@/components/analytics/PageView";
 const canonicalBase = process.env.NEXT_PUBLIC_SITE_URL;
