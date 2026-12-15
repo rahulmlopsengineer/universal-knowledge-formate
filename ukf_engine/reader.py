@@ -124,6 +124,15 @@ class UKFReader:
             "valid": self.validation.valid,
         }
 
+    def close(self) -> None:
+        """Release any reader-owned resources; current package records are in memory."""
+
+    def __enter__(self) -> "UKFReader":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
     @staticmethod
     def _near_duplicate(left: SearchHit, right: SearchHit) -> bool:
         if left.document_id != right.document_id:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -8,6 +9,7 @@ import tempfile
 import time
 import uuid
 from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -19,6 +21,8 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .chunking import PageText
+from .converter import (CONVERSIONS, FORMATS, MAX_CONVERSION_BYTES, ConversionCancelled, compare_files,
+                        compare_formats, convert_document, supported_conversions)
 from .embeddings import MODEL_ID, QUERY_INSTRUCTION, load_model, semantic_available
 from .extract import MAX_FILE_BYTES, extract_pdf, validate_pdf
 from .models import ChunkingConfig, ProcessingConfig
@@ -29,14 +33,21 @@ MAX_FILES = 3
 MAX_ACTIVE_JOBS = 1
 MAX_RETAINED_JOBS = 50
 MAX_PACKAGE_STORAGE = 1024 * 1024 * 1024
+MAX_COMPARISON_FILE_BYTES = 20 * 1024 * 1024
+CONVERSION_TTL_SECONDS = int(os.environ.get("UKF_CONVERSION_TTL_SECONDS", "3600"))
 DATA_DIR = Path(os.environ.get("UKF_DATA_DIR", Path(tempfile.gettempdir()) / "ukf-local-packages"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+CONVERSION_DIR = DATA_DIR / "conversion-results"
+CONVERSION_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="UKF Local Processing Engine", version=__version__, docs_url="/api/docs")
 origins = [item.strip() for item in os.environ.get("UKF_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if item.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False,
                    allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"])
 _jobs: dict[str, dict] = {}
+_conversion_jobs: dict[str, dict] = {}
+_comparisons: dict[str, dict] = {}
+_analytics_counts: dict[str, int] = defaultdict(int)
 _v1_requests: dict[str, deque[float]] = defaultdict(deque)
 _v1_rate_lock = __import__("threading").Lock()
 
@@ -50,6 +61,16 @@ class V1SearchRequest(BaseModel):
     section_id: str | None = None
     phrase: bool = False
     query_vector: list[float] | None = Field(default=None, max_length=4096)
+
+
+class FormatComparisonRequest(BaseModel):
+    formats: list[str] = Field(min_length=2, max_length=7)
+    audience: Literal["general", "students", "developers", "researchers", "businesses", "ai_developers"] = "general"
+
+
+class V1AnalyticsEvent(BaseModel):
+    event: Literal["page_view", "tool_start", "conversion_complete", "conversion_failure", "format_comparison", "file_comparison"]
+    attributes: dict[str, str] = Field(default_factory=dict, max_length=2)
 
 
 class V1Error(BaseModel):
@@ -499,3 +520,218 @@ def v1_search_semantic(request: V1SearchRequest):
 @app.post("/api/v1/search/hybrid", response_model=V1SearchResponse)
 def v1_search_hybrid(request: V1SearchRequest):
     return _v1_search(request, "hybrid")
+
+
+def _prune_conversion_data() -> None:
+    expires_before = datetime.now(timezone.utc) - timedelta(seconds=CONVERSION_TTL_SECONDS)
+    for table in (_conversion_jobs, _comparisons):
+        for key, item in list(table.items()):
+            if datetime.fromisoformat(item["created_at"]) < expires_before:
+                if table is _conversion_jobs:
+                    folder = (CONVERSION_DIR / key).resolve()
+                    if folder.parent == CONVERSION_DIR.resolve() and folder.exists():
+                        shutil.rmtree(folder, ignore_errors=True)
+                table.pop(key, None)
+
+
+async def _run_conversion(job_id: str, filename: str, data: bytes, target_format: str, options: dict) -> None:
+    job = _conversion_jobs.get(job_id)
+    if not job or job["status"] == "cancelled":
+        return
+    job.update(status="processing", stage="validating", events=[])
+    def on_stage(stage: str) -> None:
+        current = _conversion_jobs.get(job_id)
+        if current is not None:
+            if current.get("cancel_requested"):
+                raise ConversionCancelled("Conversion cancellation requested.")
+            current.update(status="processing", stage=stage)
+            current["events"].append({"stage": stage, "at": datetime.now(timezone.utc).isoformat()})
+    output_dir = CONVERSION_DIR / job_id
+    try:
+        result = await run_in_threadpool(convert_document, filename, data, target_format, output_dir, options, on_stage)
+        job.update(status="completed", stage="ready", result={
+            "original_filename": Path(filename).name, "original_size": len(data),
+            "output_filename": result["output_filename"],
+            "output_size": Path(result["output_path"]).stat().st_size,
+            "content_type": result["content_type"], "warnings": result["warnings"],
+            "metrics": result["metrics"], "source_format": result["source_format"],
+            "target_format": result["target_format"], "download_url": f"/api/v1/conversions/{job_id}/download"},
+            _output_path=result["output_path"])
+    except ConversionCancelled:
+        if output_dir.exists() and output_dir.parent.resolve() == CONVERSION_DIR.resolve():
+            shutil.rmtree(output_dir, ignore_errors=True)
+        job.update(status="cancelled", stage="cancelled", error=None)
+    except ValueError as exc:
+        if output_dir.exists() and output_dir.parent.resolve() == CONVERSION_DIR.resolve():
+            shutil.rmtree(output_dir, ignore_errors=True)
+        job.update(status="failed", stage="failed", error={"code": "conversion_invalid", "message": str(exc)})
+    except Exception as exc:
+        if output_dir.exists() and output_dir.parent.resolve() == CONVERSION_DIR.resolve():
+            shutil.rmtree(output_dir, ignore_errors=True)
+        job.update(status="failed", stage="failed", error={"code": "conversion_failed", "message": str(exc)})
+
+
+@app.get("/api/v1/conversions/supported")
+def v1_supported_conversions():
+    return {"items": supported_conversions(), "maximum_input_bytes": MAX_CONVERSION_BYTES,
+            "temporary_retention_seconds": CONVERSION_TTL_SECONDS}
+
+
+@app.post("/api/v1/conversions", status_code=202)
+async def v1_create_conversion(background: BackgroundTasks, file: UploadFile = File(...),
+                               target_format: str = Form(...), settings: str = Form("{}")):
+    _prune_conversion_data()
+    filename = Path(file.filename or "").name
+    if not filename:
+        raise HTTPException(422, {"code": "filename_required", "message": "A filename with a supported extension is required."})
+    data = await file.read(MAX_CONVERSION_BYTES + 1)
+    await file.close()
+    if len(data) > MAX_CONVERSION_BYTES:
+        raise HTTPException(413, {"code": "input_too_large", "message": "Conversion inputs are limited to 20 MiB."})
+    if len(_conversion_jobs) >= 100:
+        raise HTTPException(429, {"code": "job_limit", "message": "The local conversion queue is full; retry later."})
+    try:
+        options = json.loads(settings)
+        if not isinstance(options, dict):
+            raise ValueError("settings must be a JSON object")
+        if len(settings) > 16_384:
+            raise ValueError("settings JSON is too large")
+        source = Path(filename).suffix.lower().lstrip(".")
+        source = {"markdown": "md", "jpeg": "jpg"}.get(source, source)
+        if (source, target_format.lower().lstrip(".")) not in CONVERSIONS:
+            raise ValueError(f"Conversion {source.upper()} → {target_format.upper()} is unavailable.")
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(422, {"code": "unsupported_conversion", "message": str(exc)}) from exc
+    job_id = uuid.uuid4().hex
+    _conversion_jobs[job_id] = {"job_id": job_id, "status": "queued", "stage": "queued",
+                                "created_at": datetime.now(timezone.utc).isoformat(),
+                                "result": None, "error": None}
+    background.add_task(_run_conversion, job_id, filename, data, target_format, options)
+    return {"job_id": job_id, "status": "queued", "status_url": f"/api/v1/conversions/{job_id}"}
+
+
+def _conversion_job(job_id: str) -> dict:
+    _prune_conversion_data()
+    if not re.fullmatch(r"[a-f0-9]{32}", job_id) or job_id not in _conversion_jobs:
+        raise HTTPException(404, {"code": "conversion_not_found", "message": "Conversion job was not found or has expired."})
+    return _conversion_jobs[job_id]
+
+
+@app.get("/api/v1/conversions/{job_id}")
+def v1_conversion_status(job_id: str):
+    job = _conversion_job(job_id)
+    return {key: value for key, value in job.items() if not key.startswith("_")}
+
+
+@app.get("/api/v1/conversions/{job_id}/download")
+def v1_conversion_download(job_id: str):
+    job = _conversion_job(job_id)
+    if job["status"] != "completed" or not job.get("_output_path"):
+        raise HTTPException(409, {"code": "conversion_not_ready", "message": "The conversion is not ready to download."})
+    output = Path(job["_output_path"]).resolve()
+    if output.parent != (CONVERSION_DIR / job_id).resolve() or not output.is_file():
+        raise HTTPException(410, {"code": "conversion_expired", "message": "The conversion output is no longer available."})
+    return FileResponse(output, filename=job["result"]["output_filename"],
+                        media_type=job["result"]["content_type"])
+
+
+@app.delete("/api/v1/conversions/{job_id}")
+def v1_delete_conversion(job_id: str):
+    job = _conversion_job(job_id)
+    if job["status"] == "queued":
+        job.update(status="cancelled", stage="cancelled", error=None)
+        return {"deleted": False, "cancel_requested": True, "job_id": job_id}
+    if job["status"] == "processing":
+        job["cancel_requested"] = True
+        return {"deleted": False, "cancel_requested": True, "job_id": job_id}
+    folder = (CONVERSION_DIR / job_id).resolve()
+    if folder.parent == CONVERSION_DIR.resolve() and folder.exists():
+        shutil.rmtree(folder, ignore_errors=True)
+    _conversion_jobs.pop(job_id, None)
+    return {"deleted": True, "job_id": job_id}
+
+
+@app.post("/api/v1/comparisons/formats")
+def v1_compare_formats(request: FormatComparisonRequest):
+    try:
+        return compare_formats(request.formats, request.audience)
+    except ValueError as exc:
+        raise HTTPException(422, {"code": "invalid_format_selection", "message": str(exc)}) from exc
+
+
+@app.post("/api/v1/comparisons/files", status_code=201)
+async def v1_compare_files(left_file: UploadFile = File(...), right_file: UploadFile = File(...)):
+    _prune_conversion_data()
+    left_name, right_name = Path(left_file.filename or "left").name, Path(right_file.filename or "right").name
+    left = await left_file.read(MAX_COMPARISON_FILE_BYTES + 1)
+    right = await right_file.read(MAX_COMPARISON_FILE_BYTES + 1)
+    await left_file.close(); await right_file.close()
+    if len(left) > MAX_COMPARISON_FILE_BYTES or len(right) > MAX_COMPARISON_FILE_BYTES:
+        raise HTTPException(413, {"code": "comparison_input_too_large", "message": "Each file is limited to 20 MiB."})
+    try:
+        report = await run_in_threadpool(compare_files, left_name, left, right_name, right)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(422, {"code": "comparison_failed", "message": str(exc)}) from exc
+    comparison_id = uuid.uuid4().hex
+    record = {"comparison_id": comparison_id, "status": "completed",
+              "created_at": datetime.now(timezone.utc).isoformat(), "report": report}
+    _comparisons[comparison_id] = record
+    return {"comparison_id": comparison_id, "status": "completed", "report": report}
+
+
+@app.get("/api/v1/comparisons/{comparison_id}")
+def v1_comparison_status(comparison_id: str):
+    _prune_conversion_data()
+    if not re.fullmatch(r"[a-f0-9]{32}", comparison_id) or comparison_id not in _comparisons:
+        raise HTTPException(404, {"code": "comparison_not_found", "message": "Comparison was not found or has expired."})
+    item = _comparisons[comparison_id]
+    return {key: value for key, value in item.items() if key != "report"}
+
+
+@app.get("/api/v1/comparisons/{comparison_id}/report")
+def v1_comparison_report(comparison_id: str):
+    _prune_conversion_data()
+    if not re.fullmatch(r"[a-f0-9]{32}", comparison_id) or comparison_id not in _comparisons:
+        raise HTTPException(404, {"code": "comparison_not_found", "message": "Comparison was not found or has expired."})
+    return _comparisons[comparison_id]["report"]
+
+
+@app.get("/api/v1/formats")
+def v1_formats():
+    return {"items": [{"id": key, **value,
+                        "conversions": [row.target for row in CONVERSIONS.values() if row.source == key]}
+                       for key, value in FORMATS.items()]}
+
+
+@app.get("/api/v1/formats/{format_id}")
+def v1_format(format_id: str):
+    key = format_id.lower().lstrip(".")
+    if key not in FORMATS:
+        raise HTTPException(404, {"code": "format_not_found", "message": "Unknown format identifier."})
+    return {"id": key, **FORMATS[key], "conversions": [row.target for row in CONVERSIONS.values() if row.source == key]}
+
+
+@app.get("/api/v1/formats/{format_id}/conversions")
+def v1_format_conversions(format_id: str):
+    key = format_id.lower().lstrip(".")
+    if key not in FORMATS:
+        raise HTTPException(404, {"code": "format_not_found", "message": "Unknown format identifier."})
+    return {"format": key, "items": [row for row in supported_conversions() if row["source"] == key]}
+
+
+@app.post("/api/v1/analytics/events", status_code=202)
+def v1_analytics_event(event: V1AnalyticsEvent):
+    # Aggregate only allowlisted event and format labels in memory. No filenames,
+    # paths, document text, IP address or persistent identifier is retained.
+    allowed_formats = set(FORMATS) | {"png", "jpg"}
+    normalized = {}
+    for key, value in event.attributes.items():
+        if key not in {"format", "formats"}:
+            continue
+        identifiers = re.findall(r"[a-z0-9]+", value.lower())
+        if identifiers and len(identifiers) <= 7 and all(item in allowed_formats for item in identifiers):
+            normalized[key] = "-".join(identifiers)
+    detail = normalized.get("format", normalized.get("formats", ""))
+    key = event.event + (":" + detail if detail else "")
+    _analytics_counts[key] += 1
+    return {"accepted": True}

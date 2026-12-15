@@ -94,7 +94,11 @@ The Python tests create PDFs in memory and cover extraction, password rejection,
 
 ## Routes
 
-`/`, `/convert`, `/workspace`, `/preview`, `/download`, `/docs`, `/docs/specification`, `/developers`, `/pricing`, `/privacy`, and `/terms`.
+`/`, `/convert`, `/document-converter`, `/compare`, `/compare/formats`, `/compare/files`, `/format-explorer`, `/formats/{format}`, `/tools/{tool}`, `/learn`, `/learn/{topic}`, `/workspace`, `/preview`, `/download`, `/docs`, `/docs/specification`, `/developers`, `/pricing`, `/privacy`, and `/terms`.
+
+## Document conversion and comparison
+
+Phase 5 adds a local converter, technical format matrix, actual-file comparison, format guides and consent-aware ad/analytics scaffolding. See [conversion limits and API routes](docs/CONVERSION_AND_COMPARISON.md), [consent and monetization configuration](docs/ADS_AND_ANALYTICS.md), and the [versioned API reference](docs/API_V1.md). The ad provider is intentionally unconfigured; no ad network requests are made in this checkout. Set `NEXT_PUBLIC_SITE_URL` at build time for absolute canonical URLs, and set `NEXT_PUBLIC_ADS_ENABLED=true` only after configuring and reviewing an ad provider.
 
 
 Compact packages use deterministic gzip JSONL and a SHA-256-addressed chunk-content store; choose Standard or Compact in Advanced settings. Migrate an existing draft package explicitly with python -m ukf_engine.reader_cli migrate old.ukf migrated.ukf. See UKF_SPECIFICATION.md and PHASE3_AUDIT.md for format and audit details.

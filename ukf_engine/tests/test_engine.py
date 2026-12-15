@@ -16,6 +16,7 @@ from ukf_engine.models import ChunkingConfig, ChunkRecord, DocumentRecord, Proce
 from ukf_engine.normalize import normalize_text
 from ukf_engine.packaging import create_package, validate_package
 from ukf_engine.reader import UKFReader
+from ukf_engine.converter import compare_files, compare_formats, convert_document, supported_conversions
 
 
 def pdf_bytes(texts: list[str], password: str | None = None) -> bytes:
@@ -346,3 +347,114 @@ def test_versioned_api_rate_limit(monkeypatch):
     assert last is not None and last.status_code == 429
     assert last.json()["detail"]["code"] == "rate_limited"
     api._v1_requests.pop(client_id, None)
+
+
+@pytest.mark.parametrize("target", ["txt", "md", "html", "docx", "ukf"])
+def test_pdf_conversion_adapters_roundtrip_and_validation(tmp_path, target):
+    result = convert_document("unicode-source.pdf", pdf_bytes(["Research findings. Café 東京."]),
+                              target, tmp_path / target)
+    output = __import__("pathlib").Path(result["output_path"])
+    assert output.is_file() and output.stat().st_size > 0
+    assert result["output_filename"].endswith("." + target)
+    if target == "docx":
+        from ukf_engine.converter import _docx_text
+        assert "Café" in _docx_text(output.read_bytes())[0]
+    if target == "ukf":
+        assert validate_package(output).valid
+
+
+@pytest.mark.parametrize("target", ["txt", "md", "html", "json", "pdf"])
+def test_ukf_export_adapters_preserve_content_or_records(tmp_path, target):
+    package_id, package_path, _ = create_package(
+        [make_extracted_document(body="Knowledge retrieval with source pages.")], ProcessingConfig(), tmp_path / "package")
+    result = convert_document(package_path.name, package_path.read_bytes(), target, tmp_path / target)
+    payload = __import__("pathlib").Path(result["output_path"]).read_bytes()
+    assert payload
+    if target == "json":
+        exported = json.loads(payload)
+        assert exported["manifest"]["package_id"] == package_id
+        assert exported["chunks"]
+    elif target in {"txt", "md", "html"}:
+        assert b"Knowledge retrieval" in payload
+
+
+def test_conversion_registry_rejects_unsupported_and_comparison_reports_actual_differences(tmp_path):
+    assert len(supported_conversions()) >= 15
+    with pytest.raises(ValueError, match="unavailable"):
+        convert_document("note.txt", b"hello", "docx", tmp_path)
+    report = compare_files("before.txt", b"Alpha paragraph.\n\nRemoved paragraph.",
+                           "after.txt", b"Alpha paragraph.\n\nAdded paragraph.")
+    assert report["text"]["changed"] == [{"original": "Removed paragraph.", "converted": "Added paragraph."}]
+    assert "visual" in report["warnings"][0]
+    matrix = compare_formats(["pdf", "ukf"], "developers")
+    assert matrix["matrix"]["ukf"]["references"] == "Native page references"
+    assert "compression" in matrix["features"] and "ai_interoperability" in matrix["features"]
+    assert "application_compatibility" in matrix["audience_focus"]
+
+
+def test_html_markdown_sanitization_docx_tables_and_page_separator_option(tmp_path):
+    from ukf_engine.converter import _docx_from_text, _docx_text
+    html_result = convert_document("source.html", b"<h1>Heading</h1><ul><li>Item</li></ul><script>alert(1)</script>", "md", tmp_path / "html")
+    markup = __import__("pathlib").Path(html_result["output_path"]).read_text("utf-8")
+    assert "# Heading" in markup and "- Item" in markup and "alert(1)" not in markup
+    docx = _docx_from_text("Before table")
+    with zipfile.ZipFile(__import__("io").BytesIO(docx)) as source:
+        files = {name: source.read(name) for name in source.namelist()}
+    import xml.etree.ElementTree as ET
+    ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    ET.register_namespace("w", ns)
+    root = ET.fromstring(files["word/document.xml"])
+    body = root.find(f"{{{ns}}}body")
+    table = ET.SubElement(body, f"{{{ns}}}tbl")
+    for row_values in (("Name", "Value"), ("Alpha", "42")):
+        row = ET.SubElement(table, f"{{{ns}}}tr")
+        for value in row_values:
+            cell = ET.SubElement(row, f"{{{ns}}}tc")
+            paragraph = ET.SubElement(cell, f"{{{ns}}}p")
+            run = ET.SubElement(paragraph, f"{{{ns}}}r")
+            ET.SubElement(run, f"{{{ns}}}t").text = value
+    files["word/document.xml"] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    package = __import__("io").BytesIO()
+    with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as output:
+        for name, payload in files.items(): output.writestr(name, payload)
+    extracted, table_count, _ = _docx_text(package.getvalue())
+    assert table_count == 1 and "| Name | Value |" in extracted and "| Alpha | 42 |" in extracted
+    pages = convert_document("two.pdf", pdf_bytes(["Page one", "Page two"]), "txt", tmp_path / "page-refs",
+                             {"include_page_separators": False})
+    text = __import__("pathlib").Path(pages["output_path"]).read_text("utf-8")
+    assert "[Page" not in text and "Page one" in text and "Page two" in text
+    landscape_pdf = convert_document("plain.txt", b"Page layout", "pdf", tmp_path / "landscape",
+                                     {"page_size": "Letter", "orientation": "landscape"})
+    rendered = __import__("pymupdf").open(landscape_pdf["output_path"])
+    assert rendered[0].rect.width > rendered[0].rect.height
+    rendered.close()
+    with pytest.raises(ValueError, match="page size"):
+        convert_document("plain.txt", b"text", "pdf", tmp_path / "bad-size", {"page_size": "A0"})
+
+
+def test_versioned_conversion_and_actual_comparison_api(monkeypatch, tmp_path):
+    from ukf_engine import api
+    monkeypatch.setattr(api, "CONVERSION_DIR", tmp_path / "conversion-results")
+    api.CONVERSION_DIR.mkdir(parents=True, exist_ok=True)
+    client = TestClient(api.app)
+    started = client.post("/api/v1/conversions", files={
+        "file": ("input.pdf", pdf_bytes(["API conversion content."]), "application/pdf")},
+        data={"target_format": "txt"})
+    assert started.status_code == 202, started.text
+    job_id = started.json()["job_id"]
+    status = client.get(f"/api/v1/conversions/{job_id}")
+    assert status.status_code == 200 and status.json()["status"] == "completed", status.text
+    assert {event["stage"] for event in status.json()["events"]} >= {"validating", "reading_source", "extracting_content", "generating_output", "validating_output"}
+    downloaded = client.get(f"/api/v1/conversions/{job_id}/download")
+    assert downloaded.status_code == 200 and b"API conversion content" in downloaded.content
+    compared = client.post("/api/v1/comparisons/files", files={
+        "left_file": ("a.txt", b"same text", "text/plain"),
+        "right_file": ("b.txt", b"same text plus", "text/plain")})
+    assert compared.status_code == 201, compared.text
+    comparison_id = compared.json()["comparison_id"]
+    assert client.get(f"/api/v1/comparisons/{comparison_id}/report").json()["files"]
+    assert client.get("/api/v1/formats/pdf/conversions").json()["items"]
+    supported = client.get("/api/v1/conversions/supported").json()["items"]
+    assert all(item["status"] == "supported" and isinstance(item["required_dependencies"], list) and item["max_file_bytes"] for item in supported)
+    assert client.post("/api/v1/analytics/events", json={"event": "page_view", "attributes": {}}).status_code == 202
+    assert client.post("/api/v1/analytics/events", json={"event": "conversion_complete", "attributes": {"format": "secret-filename"}}).status_code == 202
