@@ -1,0 +1,130 @@
+{
+  "environment": {
+    "python": "3.11.15",
+    "platform": "Windows-10-10.0.26300-SP0"
+  },
+  "fixture_pages": 18,
+  "extraction_coverage": {
+    "pages_with_text": 17,
+    "total_pages": 18,
+    "scanned_page_detected": true,
+    "ocr_run": false
+  },
+  "layout": {
+    "two_column_reading_order_correct": true,
+    "expected_markers": [
+      "LEFT_TOP_MARKER",
+      "LEFT_BOTTOM_MARKER",
+      "LEFT_FINAL_MARKER",
+      "RIGHT_TOP_MARKER",
+      "RIGHT_BOTTOM_MARKER",
+      "RIGHT_FINAL_MARKER"
+    ],
+    "positions": [
+      0,
+      16,
+      35,
+      53,
+      70,
+      90
+    ]
+  },
+  "headings": {
+    "detected_titles": [
+      "1 stabilizer measurements lattice surgery",
+      "2 stabilizer measurements lattice surgery",
+      "1 photomultiplier timing background rejection",
+      "2 photomultiplier timing background rejection",
+      "3 photomultiplier timing background rejection",
+      "4 photomultiplier timing background rejection",
+      "5 photomultiplier timing background rejection",
+      "6 photomultiplier timing background rejection",
+      "7 photomultiplier timing background rejection",
+      "8 photomultiplier timing background rejection",
+      "9 photomultiplier timing background rejection",
+      "10 photomultiplier timing background rejection",
+      "11 photomultiplier timing background rejection",
+      "12 photomultiplier timing background rejection",
+      "1 temperature polymer thickness",
+      "1 watts per meter kelvin"
+    ],
+    "uncertain_count": 0
+  },
+  "chunk_size_tokens": {
+    "legacy_count": 4,
+    "legacy_median": 42.0,
+    "legacy_max": 237,
+    "structural_count": 17,
+    "structural_median": 22,
+    "structural_max": 23,
+    "structural_over_500": 0,
+    "duplicate_content_percent": 0.0
+  },
+  "retrieval": {
+    "technical": {
+      "old_chunking": {
+        "precision_at_5": 0.2,
+        "recall_at_5": 1.0,
+        "mrr": 1.0
+      },
+      "structural_chunking": {
+        "precision_at_5": 0.4,
+        "recall_at_5": 1.0,
+        "mrr": 1.0
+      },
+      "relevant_chunks": 2
+    },
+    "large": {
+      "old_chunking": {
+        "precision_at_5": 0.2,
+        "recall_at_5": 1.0,
+        "mrr": 1.0
+      },
+      "structural_chunking": {
+        "precision_at_5": 1.0,
+        "recall_at_5": 1.0,
+        "mrr": 1.0
+      },
+      "relevant_chunks": 12
+    },
+    "poor": {
+      "old_chunking": {
+        "precision_at_5": 0.2,
+        "recall_at_5": 1.0,
+        "mrr": 1.0
+      },
+      "structural_chunking": {
+        "precision_at_5": 0.2,
+        "recall_at_5": 1.0,
+        "mrr": 1.0
+      },
+      "relevant_chunks": 1
+    },
+    "tables": {
+      "old_chunking": {
+        "precision_at_5": 0.2,
+        "recall_at_5": 1.0,
+        "mrr": 1.0
+      },
+      "structural_chunking": {
+        "precision_at_5": 0.2,
+        "recall_at_5": 1.0,
+        "mrr": 1.0
+      },
+      "relevant_chunks": 1
+    }
+  },
+  "search_latency_seconds": {
+    "lexical_median": 0.0031952999997884035,
+    "query_count": 4,
+    "hybrid_vector_benchmark": "not run; no embedding vectors generated"
+  },
+  "storage": {
+    "standard_bytes": 14335,
+    "compact_bytes": 15644,
+    "compact_smaller": false,
+    "standard_generation_seconds": 0.09368239995092154,
+    "compact_generation_seconds": 0.10209290008060634,
+    "compact_roundtrip_preserved_chunks": true
+  }
+}

@@ -1,0 +1,374 @@
+{
+  "$defs": {
+    "ChunkingConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "target_tokens": {
+          "default": 350,
+          "maximum": 2000,
+          "minimum": 100,
+          "title": "Target Tokens",
+          "type": "integer"
+        },
+        "overlap_tokens": {
+          "default": 50,
+          "maximum": 400,
+          "minimum": 0,
+          "title": "Overlap Tokens",
+          "type": "integer"
+        },
+        "tokenizer": {
+          "const": "ukf-regex-v1",
+          "default": "ukf-regex-v1",
+          "title": "Tokenizer",
+          "type": "string"
+        }
+      },
+      "title": "ChunkingConfig",
+      "type": "object"
+    },
+    "DocumentRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "title": "Document Id",
+          "type": "string"
+        },
+        "filename": {
+          "title": "Filename",
+          "type": "string"
+        },
+        "checksum_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Checksum Sha256",
+          "type": "string"
+        },
+        "file_size": {
+          "minimum": 1,
+          "title": "File Size",
+          "type": "integer"
+        },
+        "page_count": {
+          "minimum": 1,
+          "title": "Page Count",
+          "type": "integer"
+        },
+        "extraction_method": {
+          "title": "Extraction Method",
+          "type": "string"
+        },
+        "processing_date": {
+          "format": "date-time",
+          "title": "Processing Date",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "language": {
+          "default": "und",
+          "title": "Language",
+          "type": "string"
+        },
+        "scanned_pages": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Scanned Pages",
+          "type": "array"
+        },
+        "ocr_pages": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Ocr Pages",
+          "type": "array"
+        },
+        "ocr_provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ocr Provider"
+        },
+        "ocr_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ocr Version"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
+        "extraction_confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Extraction Confidence"
+        },
+        "extraction_metadata": {
+          "additionalProperties": true,
+          "title": "Extraction Metadata",
+          "type": "object"
+        }
+      },
+      "required": [
+        "document_id",
+        "filename",
+        "checksum_sha256",
+        "file_size",
+        "page_count",
+        "extraction_method",
+        "processing_date",
+        "title"
+      ],
+      "title": "DocumentRecord",
+      "type": "object"
+    },
+    "InventoryEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "size": {
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        },
+        "checksum_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Checksum Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "checksum_sha256"
+      ],
+      "title": "InventoryEntry",
+      "type": "object"
+    },
+    "ProcessingConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "default": "lightweight",
+          "enum": [
+            "lightweight",
+            "semantic"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ocr": {
+          "default": false,
+          "title": "Ocr",
+          "type": "boolean"
+        },
+        "chunking": {
+          "$ref": "#/$defs/ChunkingConfig"
+        },
+        "storage_profile": {
+          "default": "standard",
+          "enum": [
+            "standard",
+            "compact"
+          ],
+          "title": "Storage Profile",
+          "type": "string"
+        }
+      },
+      "title": "ProcessingConfig",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "ukf_format": {
+      "const": "universal-knowledge-format",
+      "default": "universal-knowledge-format",
+      "title": "Ukf Format",
+      "type": "string"
+    },
+    "specification_version": {
+      "default": "0.3.0",
+      "title": "Specification Version",
+      "type": "string"
+    },
+    "package_id": {
+      "title": "Package Id",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "source_documents": {
+      "items": {
+        "$ref": "#/$defs/DocumentRecord"
+      },
+      "title": "Source Documents",
+      "type": "array"
+    },
+    "processing": {
+      "$ref": "#/$defs/ProcessingConfig"
+    },
+    "chunking": {
+      "$ref": "#/$defs/ChunkingConfig"
+    },
+    "keyword_index": {
+      "additionalProperties": true,
+      "title": "Keyword Index",
+      "type": "object"
+    },
+    "embeddings": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Embeddings",
+      "type": "array"
+    },
+    "vector_index": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Vector Index"
+    },
+    "file_inventory": {
+      "items": {
+        "$ref": "#/$defs/InventoryEntry"
+      },
+      "title": "File Inventory",
+      "type": "array"
+    },
+    "integrity": {
+      "additionalProperties": true,
+      "title": "Integrity",
+      "type": "object"
+    },
+    "package_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Package Name"
+    },
+    "document_count": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Document Count"
+    },
+    "page_count": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Page Count"
+    },
+    "chunk_count": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Chunk Count"
+    },
+    "storage": {
+      "additionalProperties": true,
+      "title": "Storage",
+      "type": "object"
+    },
+    "extraction": {
+      "additionalProperties": true,
+      "title": "Extraction",
+      "type": "object"
+    },
+    "ocr": {
+      "additionalProperties": true,
+      "title": "Ocr",
+      "type": "object"
+    },
+    "extensions": {
+      "additionalProperties": true,
+      "title": "Extensions",
+      "type": "object"
+    }
+  },
+  "required": [
+    "package_id",
+    "created_at",
+    "title",
+    "source_documents",
+    "processing",
+    "chunking",
+    "keyword_index",
+    "file_inventory",
+    "integrity"
+  ],
+  "title": "Manifest",
+  "type": "object"
+}
