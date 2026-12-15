@@ -13,3 +13,5 @@ html[data-theme="dark"] body{--ink:#e5edf9;--muted:#a6b4c8;--line:#34435a;--canv
 @media(max-width:900px){.navlinks{display:none}.navright .btn-primary{font-size:12px;padding:10px 12px}.compare-text-grid{grid-template-columns:1fr}}
 @media(max-width:600px){.format-choice{min-height:75px}.compare-link-row .btn{width:100%}.consent-dialog{padding:18px}.footerlinks{align-items:center}.privacy-settings{padding:9px 0}}
 .dropzone{position:relative}.dropzone:focus-within{outline:3px solid #93b4ff;outline-offset:2px}.fileinput{display:block;position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.conversion-timeline{display:flex;flex-wrap:wrap;gap:7px 20px;padding-left:20px;margin:9px 0;color:#64748b;font-size:11px}.conversion-timeline li.current{color:#1d4ed8;font-weight:700}.conversion-timeline li::marker{color:#94a3b8}.conversion-timeline li.current::marker{color:#2563eb}@media(max-width:600px){.conversion-timeline{display:grid;grid-template-columns:1fr 1fr}}
+
+.adslot{min-height:128px;overflow:hidden}.adslot ins{max-width:100%}
