@@ -349,6 +349,22 @@ def test_versioned_api_rate_limit(monkeypatch):
     api._v1_requests.pop(client_id, None)
 
 
+def test_legacy_api_is_rate_limited_and_ignores_forged_forwarding_headers():
+    from ukf_engine import api
+
+    peer = "test-local-socket-peer"
+    bucket_id = f"legacy:{peer}"
+    api._v1_requests.pop(bucket_id, None)
+    client = TestClient(api.app, client=(peer, 12345))
+    last = None
+    for index in range(121):
+        last = client.get("/api/health", headers={"X-Forwarded-For": f"198.51.100.{index % 250 + 1}"})
+    assert last is not None and last.status_code == 429
+    assert bucket_id in api._v1_requests
+    assert "198.51.100." not in " ".join(api._v1_requests.keys())
+    api._v1_requests.pop(bucket_id, None)
+
+
 def test_private_network_preflight_requires_allowlisted_ui_origin():
     from ukf_engine.api import app
 

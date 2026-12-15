@@ -95,21 +95,33 @@ class V1SearchResponse(BaseModel):
 
 
 @app.middleware("http")
-async def v1_request_limits(request, call_next):
-    if request.url.path.startswith("/api/v1/"):
+async def api_request_limits(request, call_next):
+    if request.url.path.startswith("/api/"):
         declared = request.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > 100 * 1024 * 1024:
             return JSONResponse(status_code=413, content={"detail": {
-                "code": "request_too_large", "message": "Versioned API requests are limited to 100 MiB."}})
+                "code": "request_too_large", "message": "API request bodies are limited to 100 MiB."}})
+        # Only trust the socket peer. Forwarding headers are untrusted unless an
+        # explicitly configured proxy is present; this local service has none.
         client_id = request.client.host if request.client else "unknown"
+        bucket_id = client_id if request.url.path.startswith("/api/v1/") else f"legacy:{client_id}"
         now = time.monotonic()
         with _v1_rate_lock:
-            bucket = _v1_requests[client_id]
+            if bucket_id not in _v1_requests and len(_v1_requests) >= 4096:
+                for stale_id, stale in list(_v1_requests.items()):
+                    while stale and now - stale[0] > 60:
+                        stale.popleft()
+                    if not stale:
+                        _v1_requests.pop(stale_id, None)
+                if len(_v1_requests) >= 4096:
+                    return JSONResponse(status_code=429, content={"detail": {
+                        "code": "rate_limit_capacity", "message": "The local API rate limiter is at capacity."}})
+            bucket = _v1_requests[bucket_id]
             while bucket and now - bucket[0] > 60:
                 bucket.popleft()
             if len(bucket) >= 120:
                 return JSONResponse(status_code=429, content={"detail": {
-                    "code": "rate_limited", "message": "Local developer API limit is 120 requests per minute."}})
+                    "code": "rate_limited", "message": "Local API limit is 120 requests per minute."}})
             bucket.append(now)
     return await call_next(request)
 
