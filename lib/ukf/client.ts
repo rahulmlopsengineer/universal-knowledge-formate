@@ -17,14 +17,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const getEngineHealth = () => request<EngineHealth>("/api/health");
+export const deleteSemanticModel = () => request<{ deleted: boolean; reclaimed_bytes: number }>("/api/model", { method: "DELETE" });
 export const getJobStatus = (id: string) => request<JobStatus>(`/api/jobs/${encodeURIComponent(id)}`);
 export const cancelJob = (id: string) => request<{ cancel_requested: boolean }>(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
 
-export async function createPackage(files: File[], options: { mode: "lightweight" | "semantic"; ocr: boolean; chunkSize: number; chunkOverlap: number; storageProfile: "standard" | "compact"; title?: string }) {
+export async function createPackage(files: File[], options: { mode: "lightweight" | "semantic"; ocr: boolean; semanticConsent?: boolean; chunkSize: number; chunkOverlap: number; storageProfile: "standard" | "compact"; title?: string }) {
   const form = new FormData();
   files.forEach((file) => form.append("files", file, file.name));
   form.set("mode", options.mode);
   form.set("ocr", String(options.ocr));
+  form.set("semantic_consent", String(Boolean(options.semanticConsent)));
   form.set("chunk_size", String(options.chunkSize));
   form.set("chunk_overlap", String(options.chunkOverlap));
   form.set("storage_profile", options.storageProfile);

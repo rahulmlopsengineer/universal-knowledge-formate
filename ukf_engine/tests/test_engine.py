@@ -349,6 +349,38 @@ def test_versioned_api_rate_limit(monkeypatch):
     api._v1_requests.pop(client_id, None)
 
 
+def test_private_network_preflight_requires_allowlisted_ui_origin():
+    from ukf_engine.api import app
+
+    client = TestClient(app)
+    headers = {
+        "Origin": "http://localhost:3000",
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Private-Network": "true",
+    }
+    allowed = client.options("/api/health", headers=headers)
+    assert allowed.status_code == 200
+    assert allowed.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    assert allowed.headers.get("access-control-allow-private-network") == "true"
+
+    headers["Origin"] = "https://untrusted.example"
+    denied = client.options("/api/health", headers=headers)
+    assert denied.status_code == 400
+    assert denied.headers.get("access-control-allow-origin") is None
+
+
+def test_semantic_job_requires_explicit_model_consent():
+    from ukf_engine.api import app
+
+    response = TestClient(app).post(
+        "/api/jobs",
+        data={"mode": "semantic"},
+        files=[("files", ("source.pdf", b"not reached", "application/pdf"))],
+    )
+    assert response.status_code == 422
+    assert "Explicit consent" in response.json()["detail"]
+
+
 @pytest.mark.parametrize("target", ["txt", "md", "html", "docx", "ukf"])
 def test_pdf_conversion_adapters_roundtrip_and_validation(tmp_path, target):
     result = convert_document("unicode-source.pdf", pdf_bytes(["Research findings. Café 東京."]),

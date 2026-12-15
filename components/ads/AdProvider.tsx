@@ -12,7 +12,7 @@ type AdsState = { consented: boolean; consentReady: boolean; scriptLoaded: boole
 const AdsContext = createContext<AdsState>({ consented: false, consentReady: false, scriptLoaded: false, scriptFailed: false });
 export function useAdsState() { return useContext(AdsContext); }
 
-export function AdProvider({ children }: { children: React.ReactNode }) {
+export function AdProvider({ children, nonce }: { children: React.ReactNode; nonce?: string }) {
   const pathname = usePathname();
   const [consented, setConsented] = useState(false);
   const [consentReady, setConsentReady] = useState(false);
@@ -56,7 +56,7 @@ export function AdProvider({ children }: { children: React.ReactNode }) {
   const canLoad = adConfiguration.enabled && adConfiguration.provider === "adsense" && !!adConfiguration.client && consented && consentReady && eligible && !scriptFailed;
   const context = useMemo(() => ({ consented, consentReady, scriptLoaded, scriptFailed }), [consented, consentReady, scriptLoaded, scriptFailed]);
   return <AdsContext.Provider value={context}>
-    {canLoad && <Script id="ukf-adsense" async strategy="lazyOnload" crossOrigin="anonymous" src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${adConfiguration.client}`} onLoad={() => { setScriptLoaded(true); window.dispatchEvent(new Event("ukf-ad-script-loaded")); }} onError={() => { setScriptFailed(true); window.dispatchEvent(new Event("ukf-ad-script-failed")); }} />}
+    {canLoad && <Script id="ukf-adsense" nonce={nonce} async strategy="lazyOnload" crossOrigin="anonymous" src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${adConfiguration.client}`} onLoad={() => { setScriptLoaded(true); window.dispatchEvent(new Event("ukf-ad-script-loaded")); }} onError={() => { setScriptFailed(true); window.dispatchEvent(new Event("ukf-ad-script-failed")); }} />}
     {children}
   </AdsContext.Provider>;
 }

@@ -23,7 +23,7 @@ from . import __version__
 from .chunking import PageText
 from .converter import (CONVERSIONS, FORMATS, MAX_CONVERSION_BYTES, ConversionCancelled, compare_files,
                         compare_formats, convert_document, supported_conversions)
-from .embeddings import MODEL_ID, QUERY_INSTRUCTION, load_model, semantic_available
+from .embeddings import MODEL_ID, MODEL_REVISION, QUERY_INSTRUCTION, delete_cached_model, load_model, semantic_available
 from .extract import MAX_FILE_BYTES, extract_pdf, validate_pdf
 from .models import ChunkingConfig, ProcessingConfig
 from .packaging import create_package, validate_package
@@ -43,7 +43,8 @@ CONVERSION_DIR.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title="UKF Local Processing Engine", version=__version__, docs_url="/api/docs")
 origins = [item.strip() for item in os.environ.get("UKF_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if item.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False,
-                   allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"])
+                   allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"],
+                   allow_private_network=True)
 _jobs: dict[str, dict] = {}
 _conversion_jobs: dict[str, dict] = {}
 _comparisons: dict[str, dict] = {}
@@ -131,9 +132,23 @@ def health():
             "max_file_bytes": MAX_FILE_BYTES, "pdf_extraction": "PyMuPDF",
             "keyword_index": "SQLite FTS5", "ocr": {"installed": ocr_installed, "provider": "PaddleOCR", "available": ocr_installed},
             "semantic": {"installed": semantic_installed, "model_id": MODEL_ID,
+                         "revision": MODEL_REVISION, "license": "Apache-2.0", "download_bytes": 1_191_586_416,
                          "cached": semantic_cached, "available": semantic_installed,
                          "message": semantic_message},
             "storage": "local temporary package folder; delete from package controls"}
+
+
+@app.delete("/api/model")
+def remove_semantic_model():
+    if any(job.get("status") in {"queued", "processing"} for job in _jobs.values()):
+        raise HTTPException(409, "Wait for the active processing job to finish before removing the model.")
+    if any(job.get("status") in {"queued", "processing"} and job.get("_options", {}).get("mode") == "semantic"
+           for job in _conversion_jobs.values()):
+        raise HTTPException(409, "Wait for semantic conversion to finish before removing the model.")
+    try:
+        return {"deleted": True, "reclaimed_bytes": delete_cached_model()}
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 def _job_stage(job_id: str, stage: str, status: str = "processing", **details):
@@ -192,7 +207,8 @@ async def _run_job(job_id: str, uploads: list[tuple[str, bytes]], config: Proces
 @app.post("/api/jobs", status_code=202)
 async def start_job(background: BackgroundTasks, files: list[UploadFile] = File(...),
                     mode: str = Form("lightweight"), ocr: bool = Form(False),
-                    chunk_size: int = Form(350), chunk_overlap: int = Form(50), title: str = Form(""), storage_profile: str = Form("standard")):
+                    chunk_size: int = Form(350), chunk_overlap: int = Form(50), title: str = Form(""), storage_profile: str = Form("standard"),
+                    semantic_consent: bool = Form(False)):
     for old_id in [key for key, job in _jobs.items() if job["status"] in {"completed", "failed", "cancelled"}]:
         if len(_jobs) < MAX_RETAINED_JOBS:
             break
@@ -203,6 +219,8 @@ async def start_job(background: BackgroundTasks, files: list[UploadFile] = File(
         raise HTTPException(422, f"Select between 1 and {MAX_FILES} PDF files.")
     if mode not in {"lightweight", "semantic"}:
         raise HTTPException(422, "Processing mode must be lightweight or semantic.")
+    if mode == "semantic" and not semantic_consent:
+        raise HTTPException(422, "Explicit consent is required to download/use the local semantic model and allocate its device resources.")
     try:
         config = ProcessingConfig(mode=mode, ocr=ocr,
                                   chunking=ChunkingConfig(target_tokens=chunk_size, overlap_tokens=chunk_overlap), storage_profile=storage_profile)
@@ -255,11 +273,14 @@ def cancel_job(job_id: str):
 @app.post("/api/packages")
 async def process_package(files: list[UploadFile] = File(...), mode: str = Form("lightweight"),
                           ocr: bool = Form(False), chunk_size: int = Form(350),
-                          chunk_overlap: int = Form(50), title: str = Form(""), storage_profile: str = Form("standard")):
+                          chunk_overlap: int = Form(50), title: str = Form(""), storage_profile: str = Form("standard"),
+                          semantic_consent: bool = Form(False)):
     if not 1 <= len(files) <= MAX_FILES:
         raise HTTPException(422, f"Select between 1 and {MAX_FILES} PDF files.")
     if mode not in {"lightweight", "semantic"}:
         raise HTTPException(422, "Processing mode must be lightweight or semantic.")
+    if mode == "semantic" and not semantic_consent:
+        raise HTTPException(422, "Explicit consent is required to download/use the local semantic model and allocate its device resources.")
     try:
         config = ProcessingConfig(mode=mode, ocr=ocr,
                                   chunking=ChunkingConfig(target_tokens=chunk_size, overlap_tokens=chunk_overlap), storage_profile=storage_profile)
@@ -579,7 +600,8 @@ def v1_supported_conversions():
 
 @app.post("/api/v1/conversions", status_code=202)
 async def v1_create_conversion(background: BackgroundTasks, file: UploadFile = File(...),
-                               target_format: str = Form(...), settings: str = Form("{}")):
+                               target_format: str = Form(...), settings: str = Form("{}"),
+                               semantic_consent: bool = Form(False)):
     _prune_conversion_data()
     filename = Path(file.filename or "").name
     if not filename:
@@ -596,6 +618,9 @@ async def v1_create_conversion(background: BackgroundTasks, file: UploadFile = F
             raise ValueError("settings must be a JSON object")
         if len(settings) > 16_384:
             raise ValueError("settings JSON is too large")
+        is_semantic_ukf = target_format.lower().lstrip(".") == "ukf" and options.get("mode") == "semantic"
+        if is_semantic_ukf and not semantic_consent:
+            raise HTTPException(422, {"code": "semantic_consent_required", "message": "Explicit consent is required to download/use the local semantic model and allocate its device resources."})
         source = Path(filename).suffix.lower().lstrip(".")
         source = {"markdown": "md", "jpeg": "jpg"}.get(source, source)
         if (source, target_format.lower().lstrip(".")) not in CONVERSIONS:
@@ -605,7 +630,8 @@ async def v1_create_conversion(background: BackgroundTasks, file: UploadFile = F
     job_id = uuid.uuid4().hex
     _conversion_jobs[job_id] = {"job_id": job_id, "status": "queued", "stage": "queued",
                                 "created_at": datetime.now(timezone.utc).isoformat(),
-                                "result": None, "error": None}
+                                "result": None, "error": None, "_options": options,
+                                "target_format": target_format.lower().lstrip(".")}
     background.add_task(_run_conversion, job_id, filename, data, target_format, options)
     return {"job_id": job_id, "status": "queued", "status_url": f"/api/v1/conversions/{job_id}"}
 

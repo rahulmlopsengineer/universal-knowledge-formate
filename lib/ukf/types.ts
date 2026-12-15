@@ -6,7 +6,7 @@ export type EngineHealth = {
   pdf_extraction: string;
   keyword_index: string;
   ocr: { installed: boolean; available: boolean; provider: string };
-  semantic: { installed: boolean; available: boolean; cached: boolean; model_id: string; message: string | null };
+  semantic: { installed: boolean; available: boolean; cached: boolean; model_id: string; revision: string; license: string; download_bytes: number; message: string | null };
 };
 
 export type UKFDocument = {

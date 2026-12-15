@@ -2,7 +2,7 @@
 
 import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
 import { AlertTriangle, FileText, FileUp, HardDrive, LockKeyhole, X } from "lucide-react";
-import { getEngineHealth, createPackage } from "@/lib/ukf/client";
+import { getEngineHealth, createPackage, deleteSemanticModel } from "@/lib/ukf/client";
 import type { EngineHealth } from "@/lib/ukf/types";
 
 type LocalFile = { id: string; file: File };
@@ -15,9 +15,11 @@ export default function Convert() {
   const [mode, setMode] = useState<"lightweight" | "semantic">("lightweight");
   const [ocr, setOcr] = useState(false);
   const [consent, setConsent] = useState(false);
+  const [modelConsent, setModelConsent] = useState(false);
   const [health, setHealth] = useState<EngineHealth | null>(null);
   const [healthError, setHealthError] = useState("");
   const [processing, setProcessing] = useState(false);
+  const [modelManaging, setModelManaging] = useState(false);
   const [chunkSize, setChunkSize] = useState(350);
   const [chunkOverlap, setChunkOverlap] = useState(50);
   const [title, setTitle] = useState("");
@@ -50,9 +52,17 @@ export default function Convert() {
     if (!health || !consent || !files.length || processing) return;
     setProcessing(true); setErrors([]);
     try {
-      const { job_id } = await createPackage(files.map((item) => item.file), { mode, ocr, chunkSize, chunkOverlap, storageProfile, title });
+      const { job_id } = await createPackage(files.map((item) => item.file), { mode, ocr, semanticConsent: modelConsent, chunkSize, chunkOverlap, storageProfile, title });
       window.location.href = `/workspace?job=${job_id}`;
     } catch (error) { setErrors([error instanceof Error ? error.message : String(error)]); setProcessing(false); }
+  }
+
+  async function removeModel() {
+    if (!window.confirm("Delete the pinned Qwen model from this computer's Hugging Face cache? Semantic processing will download it again next time.")) return;
+    setModelManaging(true);
+    try { await deleteSemanticModel(); setHealth(await getEngineHealth()); }
+    catch (error) { setErrors([error instanceof Error ? error.message : String(error)]); }
+    finally { setModelManaging(false); }
   }
 
   const engineReady = health?.status === "ready";
@@ -77,9 +87,11 @@ export default function Convert() {
       </section>
       <section className="panel"><details><summary>Advanced settings</summary><div className="detailsbody"><div className="field"><label htmlFor="chunk-size">Chunk size · tokens</label><input id="chunk-size" type="number" min={100} max={500} step={50} value={chunkSize} onChange={(event) => setChunkSize(Number(event.target.value))}/></div><div className="field"><label htmlFor="chunk-overlap">Chunk overlap · tokens</label><input id="chunk-overlap" type="number" min={0} max={100} step={10} value={chunkOverlap} onChange={(event) => setChunkOverlap(Number(event.target.value))}/></div><div className="field"><label htmlFor="storage-profile">Package storage</label><select id="storage-profile" value={storageProfile} onChange={(event) => setStorageProfile(event.target.value as "standard" | "compact")}><option value="standard">Standard · readable JSONL</option><option value="compact">Compact · gzip and deduplicated chunks</option></select></div><div className="field" style={{ gridColumn: "1 / -1" }}><label htmlFor="package-title">Package title (optional)</label><input id="package-title" value={title} maxLength={160} onChange={(event) => setTitle(event.target.value)}/></div></div><div className="notice">Chunk size and overlap are configurable defaults, not universal optimal settings. Token counts use the documented UKF regex tokenizer.</div></details></section>
     </div><aside className="stack"><section className="panel"><h2>Package summary</h2><div className="summaryrow"><span>Documents</span><b>{files.length} / {health?.max_files ?? MAX_FILES}</b></div><div className="summaryrow"><span>Total input size</span><b>{fmt(total)}</b></div><div className="summaryrow"><span>Processing mode</span><b>{mode === "lightweight" ? "Lightweight" : "Semantic"}</b></div><div className="summaryrow"><span>Embedding model</span><b>{mode === "semantic" ? health?.semantic.model_id : "None"}</b></div><div className="summaryrow"><span>Expected package</span><b className="mono">.ukf / ZIP</b></div>
+        {health?.semantic.cached && <><div className="notice">Pinned revision {health.semantic.revision} · Apache-2.0 · {fmt(health.semantic.download_bytes)} weights</div><button className="btn" style={{width:"100%",marginTop:8}} disabled={modelManaging||processing} onClick={removeModel}>{modelManaging?"Removing cached model…":"Delete cached semantic model"}</button></>}
         <div className="notice"><LockKeyhole size={13} style={{ verticalAlign: "middle", marginRight: 6 }}/>Files go to a loopback service on this computer. The engine does not expose a cloud endpoint.</div><div className="notice"><HardDrive size={13} style={{ verticalAlign: "middle", marginRight: 6 }}/>The engine stores generated packages in a local temporary folder until you download or delete them.</div>
         <label style={{ display: "flex", gap: 9, alignItems: "start", fontSize: 11, lineHeight: 1.5, marginTop: 16 }}><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)}/> I agree to send these selected files to the UKF processing service running on this computer.</label>
-        <button className="btn btn-primary" style={{ width: "100%", marginTop: 17 }} disabled={!engineReady || !consent || !files.length || processing || chunkOverlap >= chunkSize || chunkSize < 100 || chunkSize > 2000 || chunkOverlap < 0 || chunkOverlap > 400} onClick={generate}>{processing ? "Starting local job…" : "Generate UKF"}</button><div className="small" style={{ textAlign: "center", marginTop: 8 }}>Processing stages and validation results will come from the engine.</div>
+        {mode === "semantic" && <label style={{ display: "flex", gap: 9, alignItems: "start", fontSize: 11, lineHeight: 1.5, marginTop: 12 }}><input type="checkbox" checked={modelConsent} onChange={(event) => setModelConsent(event.target.checked)}/> I agree to download the pinned Qwen model from Hugging Face if needed (about 1.2 GB) and use local CPU/GPU resources to create embeddings. License: Apache-2.0.</label>}
+        <button className="btn btn-primary" style={{ width: "100%", marginTop: 17 }} disabled={!engineReady || !consent || (mode === "semantic" && !modelConsent) || !files.length || processing || chunkOverlap >= chunkSize || chunkSize < 100 || chunkSize > 2000 || chunkOverlap < 0 || chunkOverlap > 400} onClick={generate}>{processing ? "Starting local job…" : "Generate UKF"}</button><div className="small" style={{ textAlign: "center", marginTop: 8 }}>Processing stages and validation results will come from the engine.</div>
       </section></aside></div>
   </main>;
 }

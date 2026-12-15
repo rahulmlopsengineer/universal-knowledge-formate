@@ -22,6 +22,7 @@ export type ConversionStatus = {
 export async function convertFile(file: File, target: string, settings: Record<string, unknown> = {}, onUploadProgress?: (percent: number) => void) {
   const form = new FormData(); form.set("file", file, file.name); form.set("target_format", target);
   form.set("settings", JSON.stringify(settings));
+  form.set("semantic_consent", String(settings.semantic_consent === true));
   return new Promise<{job_id:string;status_url:string}>((resolve,reject)=>{
     const request=new XMLHttpRequest();request.open("POST",`${ENGINE_URL}/api/v1/conversions`);
     request.upload.addEventListener("progress",event=>{if(event.lengthComputable)onUploadProgress?.(Math.round(event.loaded/event.total*100));});
