@@ -17,7 +17,7 @@ export function Navbar() {
     <div className="nav-frame">
       <Link className="nav-brand" href="/" aria-label="UKF home"><span className="nav-brandmark" aria-hidden="true"><span /></span></Link>
       <nav id="primary-navigation" className={`navlinks${open ? " is-open" : ""}`} aria-label="Main navigation">
-        {[["Convert", "/convert"], ["Documents", "/document-converter"], ["Compare", "/compare"], ["Formats", "/format-explorer"], ["Docs", "/docs"], ["Developers", "/developers"], ["Pricing", "/pricing"]].map(([name, href]) => <Link key={name} href={href} onClick={() => setOpen(false)}>{name}</Link>)}
+        {[["Convert", "/convert"], ["Documents", "/document-converter"], ["Compare", "/compare"], ["Formats", "/format-explorer"], ["Docs", "/docs"], ["Developers", "/developers"], ["Pricing", "/pricing"], ["Account", "/dashboard"]].map(([name, href]) => <Link key={name} href={href} onClick={() => setOpen(false)}>{name}</Link>)}
       </nav>
       <div className="navright">
         <button className="btn theme" aria-label="Toggle theme" onClick={toggleTheme}><Moon size={15} /></button>

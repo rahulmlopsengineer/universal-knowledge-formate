@@ -52,8 +52,15 @@ export default function Convert() {
     if (!health || !consent || !files.length || processing) return;
     setProcessing(true); setErrors([]);
     try {
+      let reservationId: string | null = null;
+      if (process.env.NEXT_PUBLIC_ACCOUNT_FEATURES_ENABLED === "true") {
+        const reservationResponse = await fetch("/api/usage/reservations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feature: "ukf_generation", amount: 1, idempotency_key: crypto.randomUUID(), resource_bytes: total }) });
+        const reservation = await reservationResponse.json();
+        if (!reservationResponse.ok) throw new Error(reservation.error || "Account quota could not be reserved.");
+        reservationId = reservation.reservation_id;
+      }
       const { job_id } = await createPackage(files.map((item) => item.file), { mode, ocr, semanticConsent: modelConsent, chunkSize, chunkOverlap, storageProfile, title });
-      window.location.href = `/workspace?job=${job_id}`;
+      window.location.href = `/workspace?job=${job_id}${reservationId ? `&reservation=${encodeURIComponent(reservationId)}` : ""}`;
     } catch (error) { setErrors([error instanceof Error ? error.message : String(error)]); setProcessing(false); }
   }
 
