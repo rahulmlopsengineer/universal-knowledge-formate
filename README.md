@@ -1,5 +1,19 @@
 # UKF — Universal Knowledge Format
 
+## Prototype overview
+
+UKF turns documents into portable, searchable knowledge packages. The web interface guides local conversion, inspection, retrieval and comparison. A separate Python engine performs document processing on the visitor's computer, while the Next.js application can be hosted on Cloudflare Workers.
+
+This is a prototype. Hosted pages require a separately running local engine to process files. Optional OCR and semantic indexing require additional dependencies and resources. Account features require a configured Supabase project. Public deployment has not been confirmed.
+
+## Explore the demonstration
+
+- Open `/convert` to create a package, then use the workspace, preview and download views.
+- Open `/document-converter` for supported document conversion paths and `/compare` for comparisons.
+- Try the synthetic [standard package](conformance/fixtures/ukf-0.3-standard.ukf) or [compact package](conformance/fixtures/ukf-0.3-compact.ukf) with the reader commands below.
+- Read the [architecture](ARCHITECTURE.md), [format specification](UKF_SPECIFICATION.md) and [local engine setup](docs/local-engine-setup.md).
+- See [deployment status](docs/deployment-status.md) and the [prototype launch checklist](docs/prototype-launch-checklist.md) for current verification and remaining work.
+
 Local-first PDF processing and ZIP-based `.ukf` packages, with a Next.js frontend and an independent Python reader.
 
 ## Run the application
